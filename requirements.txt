@@ -1,0 +1,5 @@
+langgraph>=1.2.5
+langchain-core>=1.4.7
+langchain-openai>=0.3.0
+pydantic>=2.12.4
+pydantic-settings>=2.14.1
