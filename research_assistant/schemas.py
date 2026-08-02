@@ -39,9 +39,12 @@ class RetrievedPaper(BaseModel):
     author: str
     year: int
     institute: str | None = None
+    citation_count: int = 0
     reference_ids: list[str] = Field(default_factory=list)
     match_level: Literal["PERFECT", "PARTIAL", "WEAK"]
     evidence_snippet: str
+    retrieval_timestamp: str | None = None
+    db_source: str | None = None
 
 
 class ScoutOutput(BaseModel):
@@ -150,17 +153,94 @@ class ResearchDesignOutput(BaseModel):
 
 # --------------------------------------------------------------------------- #
 # 5. Code Assistant（代码辅助）
+# 文档：用户输入为空，系统输入（proposal 等）来自上游 Research Design
 # --------------------------------------------------------------------------- #
-class CodeAssistantInput(BaseModel):
-    user_query: str
-    paper_ids: list[str] = Field(default_factory=list)
+CodeStatus = Literal["SUCCESS", "FAILED", "PARTIAL"]
+
+
+class ImplementationRequirements(BaseModel):
     language: str = "python"
+    framework_version: str | None = None
+    compute_environment: Literal["cpu", "gpu", "distributed"] = "gpu"
+    reproducibility_level: Literal["draft", "reproducible", "publication_ready"] = "reproducible"
+
+
+class CodeSpecifications(BaseModel):
+    modular_structure: bool = True
+    docstring_style: Literal["google", "numpy", "sphinx"] = "google"
+    type_hints: bool = True
+    unit_tests: bool = True
+    config_management: Literal["yaml", "json", "argparse"] = "yaml"
+
+
+class CodeDependencies(BaseModel):
+    required_packages: list[str] = Field(default_factory=list)
+    version_constraints: dict[str, str] = Field(default_factory=dict)
+    cuda_compatibility: str = "none"
+
+
+class CodeAssistantInput(BaseModel):
+    proposal: dict = Field(default_factory=dict)
+    implementation_requirements: ImplementationRequirements = Field(default_factory=ImplementationRequirements)
+    code_specifications: CodeSpecifications = Field(default_factory=CodeSpecifications)
+    dependencies: CodeDependencies = Field(default_factory=CodeDependencies)
+
+
+class MainCode(BaseModel):
+    file_path: str
+    content_hash: str
+    lines_of_code: int
+
+
+class ConfigFile(BaseModel):
+    file_path: str
+    parameters_documented: bool = True
+
+
+class TestSuite(BaseModel):
+    file_path: str
+    coverage_estimate: float
+    test_cases_count: int
+
+
+class EnvironmentSetup(BaseModel):
+    requirements_file: str
+    dockerfile_available: bool
+    conda_env_file: str
+
+
+class GeneratedArtifacts(BaseModel):
+    main_code: MainCode
+    configuration_files: list[ConfigFile] = Field(default_factory=list)
+    test_suite: TestSuite
+    environment_setup: EnvironmentSetup
+
+
+class ExecutionGuide(BaseModel):
+    training_command: str
+    inference_command: str
+    evaluation_command: str
+
+
+class ValidationReport(BaseModel):
+    syntax_check: str
+    import_validation: str
+    api_compatibility: str
+    memory_footprint_estimate: str
+    estimated_training_time: str
+
+
+class ErrorDetails(BaseModel):
+    error_type: str
+    resolution_suggestions: list[str] = Field(default_factory=list)
 
 
 class CodeAssistantOutput(BaseModel):
-    status: Status
-    code_snippets: list[dict] = Field(default_factory=list, description="[{name, language, code, explanation}]")
-    run_instructions: str | None = None
+    status: CodeStatus
+    error_details: ErrorDetails | None = None
+    generated_artifacts: GeneratedArtifacts
+    execution_guide: ExecutionGuide
+    validation_report: ValidationReport
 
 
 # --------------------------------------------------------------------------- #

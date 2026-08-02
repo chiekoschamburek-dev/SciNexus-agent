@@ -12,19 +12,19 @@ from typing import Any, Callable
 # --------------------------------------------------------------------------- #
 MOCK_PAPERS: dict[str, dict[str, Any]] = {
     "p1": {"title": "Attention Is All You Need", "author": "Vaswani et al.", "year": 2017,
-           "institute": "Google Brain", "reference_ids": [], "venue": "NeurIPS",
+           "institute": "Google Brain", "reference_ids": [], "venue": "NeurIPS", "citation_count": 130000,
            "abstract": "Introduces the Transformer, a sequence model based solely on attention mechanisms."},
     "p2": {"title": "BERT: Pre-training of Deep Bidirectional Transformers", "author": "Devlin et al.", "year": 2019,
-           "institute": "Google AI", "reference_ids": ["p1"], "venue": "NAACL",
+           "institute": "Google AI", "reference_ids": ["p1"], "venue": "NAACL", "citation_count": 110000,
            "abstract": "Pre-training deep bidirectional transformers for language understanding."},
     "p3": {"title": "Language Models are Few-Shot Learners (GPT-3)", "author": "Brown et al.", "year": 2020,
-           "institute": "OpenAI", "reference_ids": ["p1", "p2"], "venue": "NeurIPS",
+           "institute": "OpenAI", "reference_ids": ["p1", "p2"], "venue": "NeurIPS", "citation_count": 45000,
            "abstract": "Scaling up language models improves task-agnostic few-shot performance."},
     "p4": {"title": "LoRA: Low-Rank Adaptation of Large Language Models", "author": "Hu et al.", "year": 2021,
-           "institute": "Microsoft", "reference_ids": ["p3"], "venue": "ICLR",
+           "institute": "Microsoft", "reference_ids": ["p3"], "venue": "ICLR", "citation_count": 20000,
            "abstract": "Low-rank adaptation for efficient fine-tuning of large models."},
     "p5": {"title": "Chain-of-Thought Prompting Elicits Reasoning", "author": "Wei et al.", "year": 2022,
-           "institute": "Google Research", "reference_ids": ["p3"], "venue": "NeurIPS",
+           "institute": "Google Research", "reference_ids": ["p3"], "venue": "NeurIPS", "citation_count": 12000,
            "abstract": "Intermediate reasoning steps significantly improve large model performance."},
 }
 
@@ -101,6 +101,7 @@ class ToolRegistry:
                 "institute": p["institute"],
                 "reference_ids": p["reference_ids"],
                 "venue": p["venue"],
+                "citation_count": p.get("citation_count", 0),
             }
             for _, pid, p in scored[:top_k]
         ]

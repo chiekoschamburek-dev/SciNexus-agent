@@ -70,6 +70,7 @@ class OllamaProvider(LLMProvider):
 
     def complete(self, system_prompt: str, user_payload: dict, output_model: type[BaseModel]) -> BaseModel:
         import urllib.request
+        import urllib.error
 
         schema = output_model.model_json_schema()
         payload = {k: v for k, v in user_payload.items() if not k.startswith("_")}
@@ -83,6 +84,7 @@ class OllamaProvider(LLMProvider):
             "stream": False,
             "options": {"temperature": settings.llm_temperature},
         }
+        last_error: Exception | None = None
         for fmt in (schema, "json"):
             body["format"] = fmt
             try:
@@ -94,10 +96,23 @@ class OllamaProvider(LLMProvider):
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
                 text = raw["message"]["content"]
-                return output_model.model_validate_json(text)
-            except Exception:
-                continue  # 降级重试，或最终由调用方抛错
-        raise RuntimeError(f"Ollama 结构化输出失败: {self.model}")
+                return output_model.model_validate_json(_strip_fences(text))
+            except urllib.error.URLError as e:
+                # 传输层错误（如服务未启动）不降级重试，直接抛出以便定位
+                raise ConnectionError(f"无法连接 Ollama ({self.base_url}): {e}") from e
+            except Exception as e:  # JSON 解析或 schema 校验失败 -> 降级重试
+                last_error = e
+        raise RuntimeError(f"Ollama 结构化输出校验失败({self.model}): {last_error}")
+
+
+def _strip_fences(text: str) -> str:
+    """去掉模型可能输出的 markdown 代码块围栏。"""
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        lines = [ln for ln in lines if not ln.strip().startswith("```")]
+        text = "\n".join(lines).strip()
+    return text
 
 
 def get_llm() -> LLMProvider:
