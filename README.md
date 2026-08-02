@@ -97,11 +97,14 @@ research_assistant/
 当前各智能体按设计文档采用**纯提示词工程**（`agents/*.py` 顶部的 `SYSTEM_PROMPT`）。接入真实模型只需：
 
 ```powershell
-# 兼容 OpenAI / DeepSeek / 通义 等任意 OpenAI 兼容端点
+# 方式一：终端会话内一次性设置（关闭终端即失效）
 $env:LLM_PROVIDER = "openai"
 $env:OPENAI_API_KEY = "sk-..."
 $env:OPENAI_BASE_URL = "https://api.deepseek.com/v1"   # 可选
 $env:LLM_MODEL = "deepseek-chat"                         # 可选
+
+# 方式二：复制 .env.example 为 .env 并按需填写（推荐，已被 .gitignore 忽略，不会随代码分发泄露）
+Copy-Item .env.example .env
 
 python -m research_assistant "帮我分析Transformer领域近五年的研究趋势"
 ```

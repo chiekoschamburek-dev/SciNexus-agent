@@ -3,6 +3,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# 从项目根目录加载 .env（若存在），优先级低于已设置的环境变量
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 @dataclass
