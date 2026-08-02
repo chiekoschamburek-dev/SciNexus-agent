@@ -60,6 +60,8 @@ class ScoutAgent(BaseAgent):
                 )
             )
 
-        output = ScoutOutput(status="SUCCESS", retrieved_papers=papers)
-        wm = self.remember(state, "retrieve papers", output.model_dump(), paper_ids=[p.paper_id for p in papers])
+        draft = {"status": "SUCCESS", "retrieved_papers": [p.model_dump() for p in papers]}
+        payload = {"query": query, "filters": filters, "candidates": [p.model_dump() for p in papers]}
+        output: ScoutOutput = self.generate(payload, ScoutOutput, draft)
+        wm = self.remember(state, "retrieve papers", output.model_dump(), paper_ids=[p.paper_id for p in output.retrieved_papers])
         return {"last_output": output.model_dump(), "working_memory": wm}

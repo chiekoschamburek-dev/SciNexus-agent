@@ -75,7 +75,7 @@ research_assistant/
 ├── config.py          # 全局配置（读取环境变量）
 ├── state.py           # Global Working Memory 与 LangGraph 图状态
 ├── schemas.py         # 各智能体输入/输出 Pydantic Schema（严格对照设计文档）
-├── llm.py             # LLM 接入层：MockProvider / OpenAIChatProvider
+├── llm.py             # LLM 接入层：MockProvider / OpenAIChatProvider / OllamaProvider
 ├── supervisor.py      # Supervisor 中枢：意图识别 + 任务规划 + 路由 + 异常处理
 ├── graph.py           # LangGraph 图组装（StateGraph + 条件边循环）
 ├── tools/
@@ -92,24 +92,44 @@ research_assistant/
 └── __main__.py        # CLI 入口
 ```
 
-## 接入真实 LLM
+## 接入真实 LLM（三种方式）
 
-当前各智能体按设计文档采用**纯提示词工程**（`agents/*.py` 顶部的 `SYSTEM_PROMPT`）。接入真实模型只需：
+当前各智能体按设计文档采用**纯提示词工程**（`agents/*.py` 顶部的 `SYSTEM_PROMPT`）。支持三种接入方式（`LLM_PROVIDER`）：
 
 ```powershell
-# 方式一：终端会话内一次性设置（关闭终端即失效）
+# ── 方式一：本地 Ollama（LLM_PROVIDER=ollama，推荐离线/无 API key）──
+$env:LLM_PROVIDER = "ollama"
+$env:OLLAMA_MODEL = "qwen2.5:7b"          # 本机已拉取的模型
+# 前提：ollama serve 已启动，且 ollama pull qwen2.5:7b
+
+# ── 方式二：OpenAI 兼容 API（LLM_PROVIDER=openai，OpenAI/DeepSeek/通义等）──
 $env:LLM_PROVIDER = "openai"
 $env:OPENAI_API_KEY = "sk-..."
 $env:OPENAI_BASE_URL = "https://api.deepseek.com/v1"   # 可选
-$env:LLM_MODEL = "deepseek-chat"                         # 可选
+$env:LLM_MODEL = "deepseek-chat"                       # 可选
 
-# 方式二：复制 .env.example 为 .env 并按需填写（推荐，已被 .gitignore 忽略，不会随代码分发泄露）
+# ── 方式三：复制 .env.example 为 .env 并按需填写（推荐，已被 .gitignore 忽略）──
 Copy-Item .env.example .env
 
 python -m research_assistant "帮我分析Transformer领域近五年的研究趋势"
 ```
 
-- `llm.py` 中 `OpenAIChatProvider` 通过 `response_format=json_schema` 保证结构化输出，可替换 `MockProvider` 中逐个 agent 的占位数据。
+> 说明：`load_dotenv` 不会覆盖已设置的终端环境变量（终端变量优先级更高）。mock 模式为默认值，无需任何配置即可运行。
+
+### Ollama 本地部署的硬件要求
+
+以 `qwen2.5:7b`（Ollama 默认 Q4_K_M 量化，约 4.7GB）为例：
+
+| 配置 | 要求 | 说明 |
+| --- | --- | --- |
+| 内存（RAM） | ≥ 8GB 空闲，建议 16GB | 模型 4.7GB + 上下文 KV cache 与系统开销 |
+| 显卡（GPU） | VRAM ≥ 8GB 最佳；6GB 可运行 | 模型无法整卡装载时自动把剩余层放 CPU 执行 |
+| 纯 CPU 运行 | 建议 8 核以上 | 速度约 5~15 token/s，可接受但不推荐大任务 |
+| 推荐配置 | 12GB+ VRAM 或 32GB RAM | 全量 GPU 卸载，接近云端推理速度 |
+
+> 例：RTX 5060 Laptop（4GB VRAM）+ 16GB RAM + i9-14900HX 可运行 qwen2.5:7b，但模型约 4.7GB 装不下 4GB 显存，大部分层会跑在 CPU 上，**单次智能体调用约 40~60s**（已实测），6-agent 自主科研全流程约需 5 分钟。若追求速度，可改用更小的 `qwen2.5:3b` 或 `deepseek-r1:1.5b`。
+
+- `llm.py` 提供 `MockProvider` / `OpenAIChatProvider` / `OllamaProvider` 三种实现，均通过 JSON Schema 结构化输出；各 agent 通过 `BaseAgent.generate()` 统一走 LLM 层（mock 模式直接回显占位数据）。
 - `supervisor.py` 的 `recognize_intent` 当前为关键词规则，接入 LLM 后可替换为结构化意图识别。
 
 ## 后续待实现（未包含在本版本）

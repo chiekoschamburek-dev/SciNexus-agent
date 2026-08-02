@@ -39,12 +39,14 @@ class LibrarianAgent(BaseAgent):
         read_order = [n.id for n in nodes[:5]]
 
         # 3. 输出供前端 D3.js/ReactFlow 渲染的 Node/Edge，并推荐私域分类标签
-        output = LibrarianOutput(
-            status="SUCCESS",
-            graph_data=GraphData(nodes=nodes, edges=edges),
-            tags_recommendation=[f"seed:{n.label}" for n in nodes[:3]],
-            folder_suggestion=f"建议归档到「{query}」主题文件夹",
-        )
+        draft = {
+            "status": "SUCCESS",
+            "graph_data": GraphData(nodes=nodes, edges=edges).model_dump(),
+            "tags_recommendation": [f"seed:{n.label}" for n in nodes[:3]],
+            "folder_suggestion": f"建议归档到「{query}」主题文件夹",
+        }
+        payload = {"query": query, "seed_paper_ids": seed_ids, "graph_nodes": [n.model_dump() for n in nodes], "graph_edges": [e.model_dump() for e in edges]}
+        output: LibrarianOutput = self.generate(payload, LibrarianOutput, draft)
         result = output.model_dump() | {"read_order": read_order}
         wm = self.remember(state, "build research graph", result, paper_ids=[n.id for n in nodes])
         return {"last_output": result, "working_memory": wm}

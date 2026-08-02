@@ -37,10 +37,10 @@ class CodeAssistantAgent(BaseAgent):
                 "explanation": f"面向「{query}」的方法骨架，依据证据链论文 {paper_ids[:2]} 实现。",
             }
         ]
-        output = CodeAssistantOutput(
-            status="SUCCESS",
-            code_snippets=code_snippets,
-            run_instructions="安装依赖后执行 python demo.py 即可复现。",
+        output = self.generate(
+            {"query": query, "paper_ids": paper_ids, "draft_snippets": code_snippets},
+            CodeAssistantOutput,
+            {"status": "SUCCESS", "code_snippets": code_snippets, "run_instructions": "安装依赖后执行 python demo.py 即可复现。"},
         )
         wm = self.remember(state, "generate experiment code", output.model_dump(), paper_ids=paper_ids)
         return {"last_output": output.model_dump(), "working_memory": wm}

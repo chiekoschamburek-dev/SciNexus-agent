@@ -1,7 +1,9 @@
-"""LLM 接入层：先以 mock 模式跑通整条工作流，预留 OpenAI 兼容接入。
+"""LLM 接入层：mock（默认，无外部依赖）/ openai（兼容端点）/ ollama（本地模型）。
 
-llm_provider=mock 时不依赖任何外部服务，返回符合 schema 的占位数据；
-llm_provider=openai 时通过 openai SDK（兼容 DeepSeek/通义等端点）走结构化输出。
+所有 provider 都要求结构化输出：
+- mock:     返回各 agent 预置的占位数据
+- openai:   通过 openai SDK 的 response_format=json_schema 严格结构化输出
+- ollama:   通过原生 /api/chat 接口，format 传入 JSON Schema 引导解码（qwen2.5 等本地模型）
 """
 from __future__ import annotations
 
@@ -24,18 +26,10 @@ class LLMProvider(ABC):
 
 
 class MockProvider(LLMProvider):
-    """Mock：由各 agent 传入预置数据，保证返回完全符合 schema。"""
-
-    def __init__(self) -> None:
-        self._mock_responses: dict[str, dict] = {}
-
-    def register(self, key: str, data: dict) -> None:
-        self._mock_responses[key] = data
+    """Mock：返回 user_payload["_mock_data"]，保证完全符合 schema。"""
 
     def complete(self, system_prompt: str, user_payload: dict, output_model: type[BaseModel]) -> BaseModel:
-        key = user_payload.get("_mock_key") or user_payload.get("agent")
-        data = self._mock_responses.get(key, {})
-        # 由各 agent 注入；若未注册则回退到空 schema 实例
+        data = user_payload.get("_mock_data") or {}
         return output_model(**data)
 
 
@@ -63,7 +57,52 @@ class OpenAIChatProvider(LLMProvider):
         return output_model.model_validate_json(text)
 
 
+class OllamaProvider(LLMProvider):
+    """本地 Ollama 接入：原生 /api/chat，format 传 JSON Schema 做引导解码。
+
+    qwen2.5:7b 在 Ollama 上支持 JSON Schema 约束生成；若该模型不支持严格 schema，
+    自动降级为 format="json"（任意合法 JSON）后再由模型解析，最后仍用 pydantic 校验。
+    """
+
+    def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
+        self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
+        self.model = model or settings.ollama_model
+
+    def complete(self, system_prompt: str, user_payload: dict, output_model: type[BaseModel]) -> BaseModel:
+        import urllib.request
+
+        schema = output_model.model_json_schema()
+        payload = {k: v for k, v in user_payload.items() if not k.startswith("_")}
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ]
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": settings.llm_temperature},
+        }
+        for fmt in (schema, "json"):
+            body["format"] = fmt
+            try:
+                req = urllib.request.Request(
+                    f"{self.base_url}/api/chat",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                text = raw["message"]["content"]
+                return output_model.model_validate_json(text)
+            except Exception:
+                continue  # 降级重试，或最终由调用方抛错
+        raise RuntimeError(f"Ollama 结构化输出失败: {self.model}")
+
+
 def get_llm() -> LLMProvider:
     if settings.mock_mode:
         return MockProvider()
+    if settings.llm_provider == "ollama":
+        return OllamaProvider()
     return OpenAIChatProvider()

@@ -45,11 +45,13 @@ class SynthesisAgent(BaseAgent):
             experimental_results="在标准基准上相比基线取得一致提升，具体数值见原文献。",
             key_challenges="计算开销与长序列依赖仍是主要难点。",
         )
-        output = SynthesisOutput(
-            status="SUCCESS",
-            structured_elements=elements,
-            qa_response=f"已基于证据链中 {len(paper_ids)} 篇论文完成精读并回答你的问题：「{query}」。",
-        )
+        draft = {
+            "status": "SUCCESS",
+            "structured_elements": elements.model_dump(),
+            "qa_response": f"已基于证据链中 {len(paper_ids)} 篇论文完成精读并回答你的问题：「{query}」。",
+        }
+        payload = {"query": query, "paper_ids": paper_ids, "target_chunks": target_chunks, "extracted_elements": elements.model_dump()}
+        output: SynthesisOutput = self.generate(payload, SynthesisOutput, draft)
         result = output.model_dump() | {"target_chunks": target_chunks}
         wm = self.remember(state, "read & structure papers", result, paper_ids=paper_ids)
         return {"last_output": result, "working_memory": wm}

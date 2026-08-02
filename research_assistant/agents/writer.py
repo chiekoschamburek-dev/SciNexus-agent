@@ -54,6 +54,10 @@ class WriterAgent(BaseAgent):
             cited_paper_ids=cited,
             claim_evidence_map=claim_map,
         )
-        output = WriterOutput(status="SUCCESS", written_content=content)
+        output = self.generate(
+            {"query": query, "paper_ids": paper_ids, "evidence_anchors": anchors, "draft_content": content.model_dump()},
+            WriterOutput,
+            {"status": "SUCCESS", "written_content": content.model_dump()},
+        )
         wm = self.remember(state, "write paper draft", output.model_dump(), paper_ids=cited)
         return {"last_output": output.model_dump(), "working_memory": wm}

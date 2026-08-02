@@ -68,6 +68,16 @@ class CriticAgent(BaseAgent):
                 match_reason=f"依据 {query} 方向与会议接收率计算的匹配度。",
             ),
         )
-        output = CriticOutput(status="SUCCESS", review_report=report)
+        output = self.generate(
+            {
+                "query": query,
+                "paper_latex": latex,
+                "evidence_chain": paper_ids,
+                "candidate_venues": [v.model_dump() for v in recommended],
+                "draft_report": report.model_dump(),
+            },
+            CriticOutput,
+            {"status": "SUCCESS", "review_report": report.model_dump()},
+        )
         wm = self.remember(state, "review paper & match venue", output.model_dump(), paper_ids=paper_ids)
         return {"last_output": output.model_dump(), "working_memory": wm}

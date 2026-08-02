@@ -46,6 +46,10 @@ class ResearchDesignAgent(BaseAgent):
                 "跨数据集泛化验证",
             ],
         }
-        output = ResearchDesignOutput(status="SUCCESS", proposal=proposal)
+        output = self.generate(
+            {"query": query, "baselines": baselines, "draft_proposal": proposal},
+            ResearchDesignOutput,
+            {"status": "SUCCESS", "proposal": proposal},
+        )
         wm = self.remember(state, "design research proposal", output.model_dump(), paper_ids=baselines)
         return {"last_output": output.model_dump(), "working_memory": wm}
