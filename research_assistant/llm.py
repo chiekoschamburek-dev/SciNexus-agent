@@ -33,28 +33,99 @@ class MockProvider(LLMProvider):
         return output_model(**data)
 
 
-class OpenAIChatProvider(LLMProvider):
-    """OpenAI 兼容接入：使用 response_format=json_schema 保证结构化输出。"""
+_JSON_OBJECT_INSTRUCTION = (
+    "请只输出一个合法的 JSON 对象作为最终回答，不要包含 Markdown 代码块围栏、注释或任何其他文字。"
+)
+_REPAIR_INSTRUCTION = (
+    "上一条输出不是合法 JSON。请只输出一个符合要求的 JSON 对象，不要任何多余文字、不要 Markdown 代码块。"
+)
 
-    def __init__(self) -> None:
+
+def _strip_fences(text: str) -> str:
+    """去掉模型可能输出的 markdown 代码块围栏。"""
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        lines = [ln for ln in lines if not ln.strip().startswith("```")]
+        text = "\n".join(lines).strip()
+    return text
+
+
+def _parse_output(text: str, output_model: type[BaseModel]) -> BaseModel:
+    """宽容解析：去掉围栏后校验；失败则尝试抽取首个 {...} 平衡块。"""
+    cleaned = _strip_fences(text)
+    try:
+        return output_model.model_validate_json(cleaned)
+    except Exception:
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start != -1 and end > start:
+            return output_model.model_validate_json(cleaned[start : end + 1])
+        raise
+
+
+class OpenAIChatProvider(LLMProvider):
+    """OpenAI 兼容接入，支持 json_schema（OpenAI）与 json_object（DeepSeek 等端点）。"""
+
+    def __init__(self, api_key: str | None = None, base_url: str | None = None,
+                 model: str | None = None, temperature: float | None = None,
+                 json_mode: str | None = None) -> None:
         from openai import OpenAI
 
-        self._client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url or None)
+        self._client = OpenAI(api_key=api_key or settings.openai_api_key, base_url=base_url or settings.openai_base_url or None)
+        self.model = model or settings.llm_model
+        self.temperature = settings.llm_temperature if temperature is None else temperature
+        self.base_url = base_url or settings.openai_base_url or ""
+        self.json_mode = json_mode or settings.openai_json_mode
+
+    def _resolve_json_mode(self) -> str:
+        if self.json_mode == "auto":
+            # DeepSeek 端点不支持 json_schema，自动切换为 json_object
+            return "json_object" if "deepseek" in self.base_url.lower() else "schema"
+        return self.json_mode
 
     def complete(self, system_prompt: str, user_payload: dict, output_model: type[BaseModel]) -> BaseModel:
         schema = output_model.model_json_schema()
         payload = {k: v for k, v in user_payload.items() if not k.startswith("_")}
-        resp = self._client.chat.completions.create(
-            model=settings.llm_model,
-            temperature=settings.llm_temperature,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
-            response_format={"type": "json_schema", "json_schema": {"name": output_model.__name__, "schema": schema}},
-        )
-        text = resp.choices[0].message.content
-        return output_model.model_validate_json(text)
+        user_content = json.dumps(payload, ensure_ascii=False)
+        mode = self._resolve_json_mode()
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ]
+        kwargs = {"model": self.model, "temperature": self.temperature, "messages": messages}
+
+        if mode == "schema":
+            kwargs["response_format"] = {"type": "json_schema", "json_schema": {"name": output_model.__name__, "schema": schema}}
+        elif mode == "json_object":
+            # json_object 模式不强制 schema，需把结构喂给模型，否则字段名可能对不上
+            messages[1]["content"] = (
+                _JSON_OBJECT_INSTRUCTION
+                + "\n请严格按照以下 JSON Schema 的字段名与结构输出：\n"
+                + json.dumps(schema, ensure_ascii=False)
+                + "\n\n任务输入：\n"
+                + user_content
+            )
+            kwargs["response_format"] = {"type": "json_object"}
+        # mode == "none": 不传 response_format，仅靠 prompt 约束
+
+        raw_text: str | None = None
+        try:
+            resp = self._client.chat.completions.create(**kwargs)
+            raw_text = resp.choices[0].message.content
+            return _parse_output(raw_text, output_model)
+        except Exception:
+            # 仅在 json_object/none 模式且首轮已拿到文本时做一次修复重试，其余错误原样抛出
+            if mode not in ("json_object", "none") or raw_text is None:
+                raise
+            repair = self._client.chat.completions.create(
+                model=self.model,
+                temperature=self.temperature,
+                messages=messages
+                + [{"role": "assistant", "content": raw_text}, {"role": "user", "content": _REPAIR_INSTRUCTION}],
+                response_format={"type": "json_object"} if mode == "json_object" else None,
+            )
+            return _parse_output(repair.choices[0].message.content, output_model)
 
 
 class OllamaProvider(LLMProvider):
@@ -64,9 +135,11 @@ class OllamaProvider(LLMProvider):
     自动降级为 format="json"（任意合法 JSON）后再由模型解析，最后仍用 pydantic 校验。
     """
 
-    def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
+    def __init__(self, base_url: str | None = None, model: str | None = None,
+                 temperature: float | None = None) -> None:
         self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
         self.model = model or settings.ollama_model
+        self.temperature = settings.llm_temperature if temperature is None else temperature
 
     def complete(self, system_prompt: str, user_payload: dict, output_model: type[BaseModel]) -> BaseModel:
         import urllib.request
@@ -82,7 +155,7 @@ class OllamaProvider(LLMProvider):
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": settings.llm_temperature},
+            "options": {"temperature": self.temperature},
         }
         last_error: Exception | None = None
         for fmt in (schema, "json"):
@@ -97,6 +170,10 @@ class OllamaProvider(LLMProvider):
                     raw = json.loads(resp.read().decode("utf-8"))
                 text = raw["message"]["content"]
                 return output_model.model_validate_json(_strip_fences(text))
+            except urllib.error.HTTPError as e:
+                # HTTP 层错误（如模型不存在返回 404），读取响应体给出准确提示，不降级重试
+                body = e.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"Ollama 请求失败 (HTTP {e.code}) {self.base_url}: {body or e.reason}") from e
             except urllib.error.URLError as e:
                 # 传输层错误（如服务未启动）不降级重试，直接抛出以便定位
                 raise ConnectionError(f"无法连接 Ollama ({self.base_url}): {e}") from e
@@ -105,19 +182,29 @@ class OllamaProvider(LLMProvider):
         raise RuntimeError(f"Ollama 结构化输出校验失败({self.model}): {last_error}")
 
 
-def _strip_fences(text: str) -> str:
-    """去掉模型可能输出的 markdown 代码块围栏。"""
-    text = text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        lines = [ln for ln in lines if not ln.strip().startswith("```")]
-        text = "\n".join(lines).strip()
-    return text
-
-
 def get_llm() -> LLMProvider:
     if settings.mock_mode:
         return MockProvider()
     if settings.llm_provider == "ollama":
         return OllamaProvider()
     return OpenAIChatProvider()
+
+
+def get_supervisor_llm() -> LLMProvider:
+    """创建 Supervisor 专用模型，默认继承业务 agent 的 LLM 配置。"""
+    provider = settings.supervisor_llm_provider
+    if provider == "mock":
+        return MockProvider()
+    if provider == "ollama":
+        return OllamaProvider(
+            base_url=settings.supervisor_ollama_base_url,
+            model=settings.supervisor_ollama_model,
+            temperature=settings.supervisor_llm_temperature,
+        )
+    return OpenAIChatProvider(
+        api_key=settings.supervisor_openai_api_key,
+        base_url=settings.supervisor_openai_base_url,
+        model=settings.supervisor_llm_model,
+        temperature=settings.supervisor_llm_temperature,
+        json_mode=settings.supervisor_openai_json_mode,
+    )

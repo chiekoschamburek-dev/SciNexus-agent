@@ -19,13 +19,13 @@
         └────────────────────────►  Writer ◄──────────────────  Critic
                                      (论文写作)                   (审查与决策)
                                       │
-                   每个 agent 完成 ──► route 节点推进 plan_index ◄── 异常检测
+                   每个 agent 完成 ──► Supervisor 推进 plan_index ◄── 异常检测与恢复
                                       │
                                       ▼
                                    Finalize（汇总 final_response）
 ```
 
-- **Supervisor（全局中枢）**：用户意图识别 → 生成 `task_plan` → 动态路由分发；统一封装工具与底层资源；检测 agent 返回 `FAILED` 时记录错误并调整。
+- **Supervisor（全局中枢）**：独立 LLM 直接处理用户输入、全局记忆和工作状态，生成计划并动态路由；统一授权工具，检测异常后执行恢复策略。
 - **Global Working Memory**：`session_context`（会话上下文）、`evidence_chain_index`（学术证据链索引）、`task_state`（任务状态）、`agent_outputs`（各 agent 中间产物），由所有 agent 增量合并共享。
 
 ### 七个智能体
@@ -130,7 +130,8 @@ python -m research_assistant "帮我分析Transformer领域近五年的研究趋
 > 例：RTX 5060 Laptop（4GB VRAM）+ 16GB RAM + i9-14900HX 可运行 qwen2.5:7b，但模型约 4.7GB 装不下 4GB 显存，大部分层会跑在 CPU 上，**单次智能体调用约 40~60s**（已实测），6-agent 自主科研全流程约需 5 分钟。若追求速度，可改用更小的 `qwen2.5:3b` 或 `deepseek-r1:1.5b`。
 
 - `llm.py` 提供 `MockProvider` / `OpenAIChatProvider` / `OllamaProvider` 三种实现，均通过 JSON Schema 结构化输出；各 agent 通过 `BaseAgent.generate()` 统一走 LLM 层（mock 模式直接回显占位数据）。
-- `supervisor.py` 的 `recognize_intent` 当前为关键词规则，接入 LLM 后可替换为结构化意图识别。
+- `supervisor.py` 使用 `SupervisorDecision` JSON Schema 约束独立的 Supervisor LLM：真实模式由其直接生成计划，mock 模式才使用离线规则生成同一结构化决策。规划失败会安全终止，不会静默退回关键词路由。
+- Supervisor 是状态机控制节点。每个 agent 完成后都回到 Supervisor；工具仅能在当前计划步骤的白名单内调用。授权异常会阻断任务，网络/工具/结构化输出异常重试一次，其余业务失败记录后跳过当前步骤。
 
 ## 后续待实现（未包含在本版本）
 

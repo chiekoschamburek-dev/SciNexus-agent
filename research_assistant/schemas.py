@@ -329,6 +329,26 @@ class TaskPlan(BaseModel):
     steps: list[TaskStep] = Field(default_factory=list)
 
 
+# --------------------------------------------------------------------------- #
+# Supervisor 控制平面：只允许路由到已注册 agent 和已登记工具。
+# --------------------------------------------------------------------------- #
+AgentName = Literal["scout", "synthesis", "librarian", "research_design", "code_assistant", "writer", "critic"]
+ToolName = Literal["vector_rag", "graph_rag", "pdf_parser", "graph_expand", "venue_db", "evidence_check", "dpo_align"]
+
+
+class SupervisorStep(BaseModel):
+    agent: AgentName
+    action: str = Field(min_length=1)
+    authorized_tools: list[ToolName] = Field(default_factory=list)
+
+
+class SupervisorDecision(BaseModel):
+    """LLM 对用户输入、工作状态和全局记忆生成的受约束控制决策。"""
+    task_type: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    steps: list[SupervisorStep] = Field(min_length=1, max_length=12)
+
+
 AGENT_OUTPUT = {
     "scout": ScoutOutput,
     "synthesis": SynthesisOutput,

@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Callable
 
 # --------------------------------------------------------------------------- #
@@ -45,6 +47,9 @@ _ToolFn = Callable[..., Any]
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, _ToolFn] = {}
+        self._authorization: ContextVar[tuple[str, frozenset[str]] | None] = ContextVar(
+            "tool_authorization", default=None
+        )
         self._register_defaults()
 
     def _register_defaults(self) -> None:
@@ -72,7 +77,25 @@ class ToolRegistry:
     def call(self, name: str, **kwargs: Any) -> Any:
         if name not in self._tools:
             raise KeyError(f"未知工具: {name}")
+        authorization = self._authorization.get()
+        if authorization is not None:
+            agent, allowed_tools = authorization
+            if name not in allowed_tools:
+                raise PermissionError(f"tool_authorization_denied: agent={agent}, tool={name}")
         return self._tools[name](**kwargs)
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset(self._tools)
+
+    @contextmanager
+    def authorized_for(self, agent: str, allowed_tools: list[str]):
+        """在单个 agent 执行期间启用 Supervisor 授予的最小工具权限。"""
+        token = self._authorization.set((agent, frozenset(allowed_tools)))
+        try:
+            yield
+        finally:
+            self._authorization.reset(token)
 
     # ------------------------------------------------------------------ #
     # mock 实现

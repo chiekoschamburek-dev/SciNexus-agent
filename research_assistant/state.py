@@ -31,7 +31,10 @@ class WorkflowState(TypedDict, total=False):
     task_plan: list[dict[str, Any]]
     plan_index: int
     current_agent: str
+    # Supervisor 对当前任务步骤授予的工具权限（仅供审计；运行时由图节点执行）。
+    tool_authorizations: dict[str, list[str]]
     last_output: dict[str, Any]
     working_memory: WorkingMemory
     errors: list[dict[str, str]]
+    recovery: dict[str, int]
     final_response: str
